@@ -58,3 +58,24 @@ megabyte.dat
 09_가상메모리/02_페이지_폴트/protect
 09_가상메모리/03_mmap/mmapcopy
 09_가상메모리/03_mmap/mmap_shared
+
+# 10~14강 실습 빌드 결과물
+10_함수와_스택/lifetime
+10_함수와_스택/frames
+10_함수와_스택/args
+11_시그널/handler
+11_시그널/block
+11_시그널/sigchld
+11_시그널/pgroup
+12_동시성과_공유메모리/shared_anon
+12_동시성과_공유메모리/shm_named
+13_경쟁과_동기화/race
+13_경쟁과_동기화/spinlock
+13_경쟁과_동기화/deadlock
+14_스레드/create_join
+14_스레드/cond
+14_스레드/sem_buffer
+14_스레드/parallel_sum
+
+# 과제 3 실행 파일
+Assignment_3/20221787

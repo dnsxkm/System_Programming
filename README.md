@@ -28,6 +28,11 @@
 | 07 | 파이프와 리디렉션 | [📘 정리 노트](07_파이프와_리디렉션/07_파이프와_리디렉션_정리.md) | [파이프](07_파이프와_리디렉션/01_파이프) · [fd 공유](07_파이프와_리디렉션/02_fd_공유) · [리디렉션·파이프라인](07_파이프와_리디렉션/03_리디렉션) |
 | 08 | UNIX 셸 | [📘 정리 노트](08_셸/08_셸_정리.md) | [셸 스크립트 · `env_demo.c` · `child_cd.c`](08_셸) |
 | 09 | 가상메모리 · 메모리 매핑 | [📘 정리 노트](09_가상메모리/09_가상메모리_정리.md) | [주소 공간](09_가상메모리/01_주소공간) · [페이지 폴트·COW](09_가상메모리/02_페이지_폴트) · [mmap](09_가상메모리/03_mmap) |
+| 10 | 함수와 스택 프레임 | [📘 정리 노트](10_함수와_스택/10_함수와_스택_정리.md) | [`lifetime.c` · `frames.c` · `args.c`](10_함수와_스택) |
+| 11 | POSIX 시그널 | [📘 정리 노트](11_시그널/11_시그널_정리.md) | [`handler.c` · `block.c` · `sigchld.c` · `pgroup.c`](11_시그널) |
+| 12 | 동시성 · 공유 메모리 | [📘 정리 노트](12_동시성과_공유메모리/12_동시성과_공유메모리_정리.md) | [`shared_anon.c` · `shm_named.c`](12_동시성과_공유메모리) |
+| 13 | 경쟁 상태와 동기화 | [📘 정리 노트](13_경쟁과_동기화/13_경쟁과_동기화_정리.md) | [`race.c` · `spinlock.c` · `deadlock.c`](13_경쟁과_동기화) |
+| 14 | 스레드 · Pthreads | [📘 정리 노트](14_스레드/14_스레드_정리.md) | [`create_join.c` · `cond.c` · `sem_buffer.c` · `parallel_sum.c`](14_스레드) |
 
 ## 과제 목록
 
@@ -35,6 +40,7 @@
 |:---:|---|---|
 | 1 | 비트 문자열을 7가지 C 타입으로 해석 | [`Assignment_1/`](Assignment_1) |
 | 2 | ELF 파일의 `.rodata` 문자열 수정 (`software` → `hackers!`) | [`Assignment_2/`](Assignment_2) |
+| 3 | `cat`과 `wc`를 파이프로 연결하는 간단한 셸 | [`Assignment_3/`](Assignment_3) |
 
 ---
 
@@ -269,6 +275,105 @@ gcc -o mmap_shared mmap_shared.c && ./mmap_shared
 
 ---
 
+## 10. 함수와 스택 프레임
+
+함수 호출이 스택에 프레임을 쌓는 모습과, 인자가 레지스터와 스택으로 나뉘어 전달되는 것을 주소와 어셈블리로 확인했습니다.
+
+```bash
+gcc -O0 -o frames frames.c && ./frames
+gcc -O0 -S args.c            # x86-64에서 확인
+```
+
+| 실습 | 결과 | 배운 것 |
+|---|---|---|
+| `lifetime.c` | 블록 밖에서 `j` 사용 → `'j' undeclared` | 자동 변수는 선언된 블록까지만 유효 |
+| `frames.c` | 재귀마다 프레임 주소가 48바이트씩 감소 | 스택은 **아래로** 자라고 호출마다 새 프레임 |
+| `args.c` | 7·8번째 인자만 `pushq`, 호출 뒤 `addq $16, %rsp` | 앞 6개는 레지스터, 스택 정리는 **caller** |
+
+### 핵심 정리
+
+- 스택 프레임에는 지역 변수, 저장된 레지스터, 복귀 주소가 들어간다.
+- pop해도 값은 지워지지 않고 `%rsp`만 움직인다.
+
+---
+
+## 11. POSIX 시그널
+
+핸들러 설치, 시그널 막기, `SIGCHLD`로 좀비 거두기, 프로세스 그룹에 시그널 보내기를 실습했습니다.
+
+| 실습 | 결과 | 배운 것 |
+|---|---|---|
+| `handler.c` | `SIGKILL: Invalid argument` | `SIGKILL`·`SIGSTOP`은 잡을 수 없음 |
+| `block.c` | 막고 5번 보냄 → 풀면 **1번** 처리 | 같은 시그널은 쌓이지 않음 |
+| `sigchld.c` | 자식 5개, 핸들러 호출 1번, 5개 모두 회수 | `waitpid`는 `while`로 반복 |
+| `pgroup.c` | 자식 둘만 시그널 2로 종료 | Ctrl-C는 포그라운드 **그룹 전체**에 전달 |
+
+### 핵심 정리
+
+- 시그널은 번호만 있는 비동기 메시지이고, 핸들러는 같은 프로세스의 별도 흐름이다.
+- 핸들러와 `main`이 공유하는 자료는 `sigprocmask`로 보호한다.
+
+---
+
+## 12. 동시성 · 공유 메모리
+
+```bash
+gcc -o shared_anon shared_anon.c && ./shared_anon
+./shm_named write "hello" && ./shm_named read
+```
+
+| 실습 | 결과 | 배운 것 |
+|---|---|---|
+| `shared_anon.c` | `normal = 1, shared = 100` | 일반 변수는 COW로 갈라지고 `MAP_SHARED`는 공유 |
+| `shm_named.c` | 다른 프로세스가 쓴 값을 읽음 | `shm_open`은 이름으로 공유, `/dev/shm`에 보임 |
+
+### 핵심 정리
+
+- 동시성은 실행 시간이 겹치는 것이고, CPU 하나로도 가능하다.
+- 프로세스는 격리가 강한 대신 통신이 비싸고, 스레드는 그 반대다.
+
+---
+
+## 13. 경쟁 상태와 동기화
+
+```bash
+gcc -O2 -pthread -o race race.c && ./race
+gcc -pthread -o deadlock deadlock.c && ./deadlock && ./deadlock ordered
+```
+
+| 실습 | 결과 | 배운 것 |
+|---|---|---|
+| `race.c` | 기대값 2,000만, 동기화 없음 약 1,002만 / atomic·mutex 정확 | `count++`는 원자적이지 않음 |
+| `spinlock.c` | 검사 후 대입 락은 틀림, CAS 락은 정확 | 락 자체도 원자적 연산이 필요 |
+| `deadlock.c` | 엇갈린 순서 → 교착, 같은 순서 → 정상 | 락 순서 통일로 **순환 대기** 제거 |
+
+### 핵심 정리
+
+- 임계 구역은 한 번에 하나의 흐름만 들어가야 하는 코드다.
+- 교착 상태는 상호 배제, 점유 대기, 비선점, 순환 대기가 **모두** 성립할 때 생긴다.
+
+---
+
+## 14. 스레드 · Pthreads
+
+```bash
+gcc -O2 -pthread -o sem_buffer sem_buffer.c && ./sem_buffer
+```
+
+| 실습 | 결과 | 배운 것 |
+|---|---|---|
+| `create_join.c` | `global = 42`, 반환값 0·10·20 | 전역은 공유, 스택은 따로 |
+| `cond.c` | 첫 신호에 깼지만 `done = 0`이라 다시 잠듦 | 조건은 `while`로 확인 |
+| `sem_buffer.c` | `sum = 500500` | 세마포어 2개 + 뮤텍스로 생산자-소비자 |
+| `parallel_sum.c` | 1·2·4스레드: 0.079 / 0.041 / 0.021초 | 공유 변수 없이 나누면 거의 비례해 빨라짐 |
+
+### 핵심 정리
+
+- 스레드는 메모리 맵을 공유하고 스택·레지스터·PC는 따로 갖는다.
+- join으로 거두거나 detach한다. 조건 변수는 항상 뮤텍스와 함께 쓴다.
+
+---
+
 ## 과제 1 — 비트 문자열을 7가지 타입으로 해석 · [`Assignment_1/`](Assignment_1)
 
 `'0'`/`'1'` 문자로 된 파일을 읽어 8비트씩 묶어 바이트 배열로 만든 뒤, **같은 메모리**를 7가지 C 타입으로 해석해 한 줄씩 출력합니다.
@@ -356,6 +461,37 @@ Section count : 31
 
 ---
 
+## 과제 3 — `cat`과 `wc`를 파이프로 연결 · [`Assignment_3/`](Assignment_3)
+
+`cat <파일> | wc <옵션>`을 직접 구현합니다. 자식 두 개를 `fork`하고 `pipe` + `dup2`로 연결한 뒤 `execlp`로 실행하고, 부모는 둘을 기다려 PID와 종료 코드를 출력합니다.
+
+```bash
+cd Assignment_3
+make                        # → 실행 파일 20221787
+./20221787 input.txt -l     # 줄 수
+./20221787 input.txt -w     # 단어 수
+make clean
+```
+
+```
+$ ./20221787 input.txt -l
+3
+PID of wc: 177, exit code: 0
+PID of cat: 176, exit code: 0
+```
+
+| 함수 | 방법 |
+|---|---|
+| `run_cat` | 자식의 stdout을 파이프 쓰기 끝으로 `dup2` → `execlp("cat", ...)` |
+| `run_wc` | 자식의 stdin을 파이프 읽기 끝으로 `dup2` → `execlp("wc", ...)` |
+| `wait_and_report` | `waitpid` → `WIFEXITED`면 종료 코드, `WIFSIGNALED`면 시그널 번호 출력 |
+
+- 부모와 `wc`가 **파이프 쓰기 끝을 닫아야** `wc`가 EOF를 받고 끝난다 (7강 `pipe_eof.c`).
+- 없는 파일을 주면 `cat`의 종료 코드 1, 잘못된 옵션을 주면 `wc`의 종료 코드 1이 출력된다.
+- `exec`가 실패하면 자식이 127로 끝나서 부모 코드를 이어서 실행하지 않는다.
+
+---
+
 ## 저장소 구조
 
 ```
@@ -405,17 +541,27 @@ System_Programming/
 │   ├── 01_주소공간/               # address.c (VPN/VPO), maps.c
 │   ├── 02_페이지_폴트/            # lazy_alloc.c, cow.c, protect.c
 │   └── 03_mmap/                   # mmapcopy.c, mmap_shared.c
+├── 10_함수와_스택/                # lifetime.c, frames.c, args.c
+├── 11_시그널/                     # handler.c, block.c, sigchld.c, pgroup.c
+├── 12_동시성과_공유메모리/        # shared_anon.c, shm_named.c
+├── 13_경쟁과_동기화/              # race.c, spinlock.c, deadlock.c
+├── 14_스레드/                     # create_join.c, cond.c, sem_buffer.c, parallel_sum.c
 ├── Assignment_1/                  # 과제 1
 │   ├── 20221787.c                 # read_bits, le32/le64, main
 │   ├── 20221787.h
 │   ├── Makefile
 │   └── input                      # 예제 입력 (비트 문자열)
-└── Assignment_2/                  # 과제 2
-    ├── 20221787.c                 # is_elf, find_section, patch_rodata, main
+├── Assignment_2/                  # 과제 2
+│   ├── 20221787.c                 # is_elf, find_section, patch_rodata, main
+│   ├── 20221787.h
+│   ├── Makefile
+│   ├── test.c                     # 수정 대상 예제 프로그램
+│   └── ELF_스터디노트.html        # 개념 & 시험 대비 정리
+└── Assignment_3/                  # 과제 3
+    ├── 20221787.c                 # run_cat, run_wc, wait_and_report, main
     ├── 20221787.h
     ├── Makefile
-    ├── test.c                     # 수정 대상 예제 프로그램
-    └── ELF_스터디노트.html        # 개념 & 시험 대비 정리
+    └── input.txt                  # 예제 입력
 ```
 
 - 폴더 규칙: `NN_강의주제/` 아래에 정리 노트와 `NN_실습명/` 폴더를 두고, 과제는 `Assignment_N/`에 둡니다.
